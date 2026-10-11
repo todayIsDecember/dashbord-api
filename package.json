@@ -15,22 +15,30 @@
 		"build": "tsc",
 		"lint": "eslint ./src/**",
 		"lint:fix": "eslint ./src/** --fix",
-		"test": "echo \"Error: no test specified\" && exit 1"
+		"contract:emit": "prisma contract emit",
+		"generate": "prisma contract emit"
 	},
 	"dependencies": {
+		"@prisma/orm-postgres": "^8.0.0-rc.11",
 		"bcryptjs": "^3.0.3",
 		"body-parser": "^2.3.0",
 		"class-transformer": "^0.5.1",
 		"class-validator": "^0.15.1",
+		"cookie-parser": "^1.4.7",
+		"dotenv": "^18.0.3",
 		"express": "^5.2.1",
 		"inversify": "^8.2.3",
+		"jsonwebtoken": "^9.0.3",
 		"reflect-metadata": "^0.2.2",
 		"tslog": "^5.2.0"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
+		"@prisma/cli-engine": "^0.4.0",
 		"@types/bcryptjs": "^2.4.6",
+		"@types/cookie-parser": "^1.4.10",
 		"@types/express": "^5.0.6",
+		"@types/jsonwebtoken": "^9.0.10",
 		"@types/node": "^26.5.1",
 		"@typescript-eslint/eslint-plugin": "^8.70.0",
 		"@typescript-eslint/parser": "^8.70.0",
@@ -39,6 +47,7 @@
 		"eslint-plugin-prettier": "^5.5.6",
 		"nodemon": "^3.1.14",
 		"prettier": "^3.9.8",
+		"prisma": "^8.0.0-rc.15",
 		"tsx": "^4.23.13",
 		"typescript": "^6.0.3",
 		"typescript-eslint": "^8.70.0"

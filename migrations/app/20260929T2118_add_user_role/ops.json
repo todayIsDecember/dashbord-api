@@ -1,0 +1,86 @@
+[
+  {
+    "id": "column.public.usersModel.role",
+    "label": "Add column \"role\" to \"usersModel\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "role",
+        "table": "usersModel"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"role\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "usersModel",
+          "role"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"role\"",
+        "sql": "ALTER TABLE \"public\".\"usersModel\" ADD COLUMN \"role\" text DEFAULT 'USER' NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"role\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "usersModel",
+          "role"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "checkConstraint.usersModel.usersModel_role_check_1954e8c0",
+    "label": "Add check constraint \"usersModel_role_check_1954e8c0\" on \"usersModel\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "usersModel_role_check_1954e8c0",
+        "table": "usersModel"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"usersModel_role_check_1954e8c0\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "usersModel_role_check_1954e8c0",
+          "public",
+          "\"public\".\"usersModel\""
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add check constraint \"usersModel_role_check_1954e8c0\"",
+        "sql": "ALTER TABLE \"public\".\"usersModel\" ADD CONSTRAINT \"usersModel_role_check_1954e8c0\" CHECK (\"role\" IN ('USER', 'ADMIN'))"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"usersModel_role_check_1954e8c0\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "usersModel_role_check_1954e8c0",
+          "public",
+          "\"public\".\"usersModel\""
+        ]
+      }
+    ]
+  }
+]

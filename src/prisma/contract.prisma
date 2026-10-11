@@ -1,0 +1,26 @@
+// use prisma-8
+enum UserRole {
+  USER
+  ADMIN
+}
+
+model UsersModel {
+  id        Int                        @id @default(autoincrement())
+  email     String                     @unique
+  name      String
+  password  String
+  role      UserRole                   @default(USER)
+  createdAt TimestamptzString          @default(now())
+  updatedAt temporal.updatedAtString()
+  refreshes RefreshSession[]
+}
+
+model RefreshSession {
+  id        Int               @id @default(autoincrement())
+  jti       String            @unique
+  tokenHash String
+  expiresAt TimestamptzString
+  createdAt TimestamptzString @default(now())
+  user_id   Int
+  user      UsersModel        @relation(fields:[user_id], references:[id], onDelete: Cascade)
+}

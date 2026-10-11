@@ -15,27 +15,65 @@ import { HTTPError } from '../errors/http-error.class.js';
 import { inject, injectable } from 'inversify';
 import 'reflect-metadata';
 import { TYPES } from '../types.js';
+import { UserRegisterDto } from './dto/user-register.dto.js';
+import { User } from './user.entity.js';
+import { ValidateMiddleware } from '../common/validate.middleware.js';
+import { AuthGuardMiddleware } from '../auth/authGuard.middleware.js';
 let UsersController = class UsersController extends BaseController {
     loggerService;
-    constructor(loggerService) {
+    userService;
+    jwtService;
+    configService;
+    constructor(loggerService, userService, jwtService, configService) {
         super(loggerService);
         this.loggerService = loggerService;
+        this.userService = userService;
+        this.jwtService = jwtService;
+        this.configService = configService;
         this.bindRouters([
             { path: '/login', method: 'post', func: this.login },
-            { path: '/register', method: 'post', func: this.register },
+            {
+                path: '/register',
+                method: 'post',
+                func: this.register,
+                middlewares: [new ValidateMiddleware(UserRegisterDto)],
+            },
+            { path: '/info', method: 'get', func: this.info, middlewares: [new AuthGuardMiddleware()] },
         ]);
     }
-    login(req, res, next) {
-        next(new HTTPError(401, 'користувач не зареєстрований', 'login'));
+    async login(req, res, next) {
+        const user = await this.userService.validateUser(req.body);
+        const secret = this.configService.get('JWT_TOKEN');
+        if (!user) {
+            next(new HTTPError(401, 'користувач не зареєстрований', 'login'));
+            return;
+        }
+        const token = await this.jwtService.sign({
+            sub: String(user.id),
+            role: user.role,
+            type: 'ACCESS',
+        }, secret);
+        this.send(res, 200, token);
+        return this.loggerService.log('[login] Ви успішно зайшли');
     }
-    register(req, res, next) {
-        this.ok(res, 'register');
+    async register({ body }, res, next) {
+        const result = await this.userService.createUser(body);
+        if (!result) {
+            return next(new HTTPError(422, 'Такий користувач уже існує', 'register'));
+        }
+        this.send(res, 201, result);
+    }
+    async info(req, res, next) {
+        this.send(res, 200, { id: req.userId, role: req.role });
     }
 };
 UsersController = __decorate([
     injectable(),
     __param(0, inject(TYPES.ILogger)),
-    __metadata("design:paramtypes", [Object])
+    __param(1, inject(TYPES.IUserService)),
+    __param(2, inject(TYPES.IJWTSerive)),
+    __param(3, inject(TYPES.IConfigService)),
+    __metadata("design:paramtypes", [Object, Object, Object, Object])
 ], UsersController);
 export { UsersController };
 //# sourceMappingURL=users.controller.js.map

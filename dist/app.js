@@ -15,27 +15,35 @@ import { Server } from 'node:http';
 import { inject, injectable } from 'inversify';
 import 'reflect-metadata';
 import { TYPES } from './types.js';
+import { json } from 'body-parser';
 let App = class App {
     logger;
     usersController;
     exeptionFilters;
+    authMiddlewre;
     app;
     port;
     server;
-    constructor(logger, usersController, exeptionFilters) {
+    constructor(logger, usersController, exeptionFilters, authMiddlewre) {
         this.logger = logger;
         this.usersController = usersController;
         this.exeptionFilters = exeptionFilters;
+        this.authMiddlewre = authMiddlewre;
         this.app = express();
-        this.port = 8000;
+        this.port = process.env.PORT ?? '8000';
     }
     useRouter() {
         this.app.use('/users', this.usersController.router);
+    }
+    useMiddleware() {
+        this.app.use(json());
+        this.app.use(this.authMiddlewre.execute.bind(this.authMiddlewre));
     }
     useExeptions() {
         this.app.use(this.exeptionFilters.catch.bind(this.exeptionFilters));
     }
     async initApp() {
+        this.useMiddleware();
         this.useRouter();
         this.useExeptions();
         this.server = this.app.listen(this.port);
@@ -47,7 +55,8 @@ App = __decorate([
     __param(0, inject(TYPES.ILogger)),
     __param(1, inject(TYPES.IUserController)),
     __param(2, inject(TYPES.IExeptionFilters)),
-    __metadata("design:paramtypes", [Object, Function, Object])
+    __param(3, inject(TYPES.IMiddleware)),
+    __metadata("design:paramtypes", [Object, Function, Object, Object])
 ], App);
 export { App };
 //# sourceMappingURL=app.js.map

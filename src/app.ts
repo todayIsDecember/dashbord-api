@@ -7,6 +7,8 @@ import { inject, injectable } from 'inversify';
 import 'reflect-metadata';
 import { TYPES } from './types.js';
 import { json } from 'body-parser';
+import type { IMiddleware } from './common/middleware.interface.js';
+import cookieParser from 'cookie-parser';
 
 @injectable()
 class App {
@@ -18,6 +20,7 @@ class App {
 		@inject(TYPES.ILogger) private logger: ILogger,
 		@inject(TYPES.IUserController) private usersController: UsersController,
 		@inject(TYPES.IExeptionFilters) private exeptionFilters: IExeptionFilters,
+		@inject(TYPES.IMiddleware) private authMiddlewre: IMiddleware,
 	) {
 		this.app = express();
 		this.port = process.env.PORT ?? '8000';
@@ -29,6 +32,8 @@ class App {
 
 	useMiddleware(): void {
 		this.app.use(json());
+		this.app.use(cookieParser());
+		this.app.use(this.authMiddlewre.execute.bind(this.authMiddlewre));
 	}
 	useExeptions(): void {
 		this.app.use(this.exeptionFilters.catch.bind(this.exeptionFilters));
