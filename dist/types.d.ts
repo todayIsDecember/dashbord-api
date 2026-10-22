@@ -6,8 +6,10 @@ export declare const TYPES: {
     Apllication: symbol;
     DataBase: symbol;
     IUserRepository: symbol;
-    IJWTSerive: symbol;
+    IJWTService: symbol;
     IConfigService: symbol;
     IMiddleware: symbol;
+    IAuthService: symbol;
+    IRefreshSessionRepository: symbol;
 };
 //# sourceMappingURL=types.d.ts.map

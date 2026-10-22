@@ -55,30 +55,34 @@ export class UsersController extends BaseController implements IUserController {
 		res: Response,
 		next: NextFunction,
 	): Promise<void> {
-		const user = await this.userService.validateUser(req.body);
-		if (!user) {
-			next(new HTTPError(401, 'користувач не зареєстрований', 'login'));
+		try {
+			const user = await this.userService.validateUser(req.body);
+			if (!user) {
+				next(new HTTPError(401, 'користувач не зареєстрований', 'login'));
+				return;
+			}
+			const accessToken = await this.authService.createAccessToken({
+				sub: String(user.id),
+				role: user.role,
+			});
+			const refreshToken = await this.authService.createRefreshToken({
+				sub: String(user.id),
+			});
+
+			res.cookie('refreshToken', refreshToken, {
+				httpOnly: true,
+				secure: false,
+				sameSite: 'strict',
+				maxAge: 30 * 24 * 60 * 60 * 1000,
+				path: '/',
+			});
+
+			this.send(res, 200, { accessToken });
+			this.loggerService.log('[login] Ви успішно зайшли');
 			return;
+		} catch (error) {
+			next(new HTTPError(401, 'проблема з записом токена', 'auth'));
 		}
-		const accessToken = await this.authService.createAccessToken({
-			sub: String(user.id),
-			role: user.role,
-		});
-		const refreshToken = await this.authService.createRefreshToken({
-			sub: String(user.id),
-		});
-
-		res.cookie('refreshToken', refreshToken, {
-			httpOnly: true,
-			secure: false,
-			sameSite: 'strict',
-			maxAge: 30 * 24 * 60 * 60 * 1000,
-			path: '/',
-		});
-
-		this.send(res, 200, { accessToken });
-		this.loggerService.log('[login] Ви успішно зайшли');
-		return;
 	}
 
 	async register(

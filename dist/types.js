@@ -6,8 +6,10 @@ export const TYPES = {
     Apllication: Symbol.for('Apllication'),
     DataBase: Symbol.for('DataBase'),
     IUserRepository: Symbol.for('IUserRepository'),
-    IJWTSerive: Symbol.for('IJWTSerive'),
+    IJWTService: Symbol.for('IJWTService'),
     IConfigService: Symbol.for('IConfigService'),
     IMiddleware: Symbol.for('IMiddleware'),
+    IAuthService: Symbol.for('IAuthService'),
+    IRefreshSessionRepository: Symbol.for('IRefreshSessionRepository'),
 };
 //# sourceMappingURL=types.js.map

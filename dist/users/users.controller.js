@@ -16,20 +16,17 @@ import { inject, injectable } from 'inversify';
 import 'reflect-metadata';
 import { TYPES } from '../types.js';
 import { UserRegisterDto } from './dto/user-register.dto.js';
-import { User } from './user.entity.js';
 import { ValidateMiddleware } from '../common/validate.middleware.js';
 import { AuthGuardMiddleware } from '../auth/authGuard.middleware.js';
 let UsersController = class UsersController extends BaseController {
     loggerService;
     userService;
-    jwtService;
-    configService;
-    constructor(loggerService, userService, jwtService, configService) {
+    authService;
+    constructor(loggerService, userService, authService) {
         super(loggerService);
         this.loggerService = loggerService;
         this.userService = userService;
-        this.jwtService = jwtService;
-        this.configService = configService;
+        this.authService = authService;
         this.bindRouters([
             { path: '/login', method: 'post', func: this.login },
             {
@@ -39,22 +36,52 @@ let UsersController = class UsersController extends BaseController {
                 middlewares: [new ValidateMiddleware(UserRegisterDto)],
             },
             { path: '/info', method: 'get', func: this.info, middlewares: [new AuthGuardMiddleware()] },
+            {
+                path: '/refresh',
+                method: 'post',
+                func: this.refresh,
+            },
+            {
+                path: '/logout',
+                method: 'delete',
+                func: this.logout,
+            },
+            {
+                path: '/logout-all',
+                method: 'delete',
+                func: this.logoutAll,
+                middlewares: [new AuthGuardMiddleware()],
+            },
         ]);
     }
     async login(req, res, next) {
-        const user = await this.userService.validateUser(req.body);
-        const secret = this.configService.get('JWT_TOKEN');
-        if (!user) {
-            next(new HTTPError(401, 'користувач не зареєстрований', 'login'));
+        try {
+            const user = await this.userService.validateUser(req.body);
+            if (!user) {
+                next(new HTTPError(401, 'користувач не зареєстрований', 'login'));
+                return;
+            }
+            const accessToken = await this.authService.createAccessToken({
+                sub: String(user.id),
+                role: user.role,
+            });
+            const refreshToken = await this.authService.createRefreshToken({
+                sub: String(user.id),
+            });
+            res.cookie('refreshToken', refreshToken, {
+                httpOnly: true,
+                secure: false,
+                sameSite: 'strict',
+                maxAge: 30 * 24 * 60 * 60 * 1000,
+                path: '/',
+            });
+            this.send(res, 200, { accessToken });
+            this.loggerService.log('[login] Ви успішно зайшли');
             return;
         }
-        const token = await this.jwtService.sign({
-            sub: String(user.id),
-            role: user.role,
-            type: 'ACCESS',
-        }, secret);
-        this.send(res, 200, token);
-        return this.loggerService.log('[login] Ви успішно зайшли');
+        catch (error) {
+            next(new HTTPError(401, 'проблема з записом токена', 'auth'));
+        }
     }
     async register({ body }, res, next) {
         const result = await this.userService.createUser(body);
@@ -66,14 +93,67 @@ let UsersController = class UsersController extends BaseController {
     async info(req, res, next) {
         this.send(res, 200, { id: req.userId, role: req.role });
     }
+    async refresh(req, res, next) {
+        const oldRefreshToken = req.cookies.refreshToken;
+        if (!oldRefreshToken) {
+            return next(new HTTPError(401, 'Refresh token не заданий', 'Auth'));
+        }
+        const payload = await this.authService.rotateRefreshToken(oldRefreshToken);
+        const result = await this.userService.getUser(payload.sub);
+        if (!result) {
+            return next(new HTTPError(401, 'Такого користувача не існує', 'refresh'));
+        }
+        const accessToken = await this.authService.createAccessToken({
+            sub: String(result.id),
+            role: result.role,
+        });
+        const refreshToken = await this.authService.createRefreshToken({
+            sub: String(result.id),
+        });
+        res.cookie('refreshToken', refreshToken, {
+            httpOnly: true,
+            secure: false,
+            sameSite: 'strict',
+            maxAge: 30 * 24 * 60 * 60 * 1000,
+            path: '/',
+        });
+        this.send(res, 200, { accessToken });
+    }
+    async logout(req, res, next) {
+        const refreshToken = req.cookies.refreshToken;
+        if (!refreshToken) {
+            return next(new HTTPError(401, 'Refresh token не заданий', 'Auth'));
+        }
+        await this.authService.logout(refreshToken);
+        res.clearCookie('refreshToken', {
+            httpOnly: true,
+            secure: false,
+            sameSite: 'strict',
+            path: '/',
+        });
+        this.send(res, 200, {
+            message: 'Вихід виконано успішно',
+        });
+    }
+    async logoutAll(req, res, next) {
+        await this.authService.logoutAll(req.userId);
+        res.clearCookie('refreshToken', {
+            httpOnly: true,
+            secure: false,
+            sameSite: 'strict',
+            path: '/',
+        });
+        this.send(res, 200, {
+            message: 'Вихід виконано успішно',
+        });
+    }
 };
 UsersController = __decorate([
     injectable(),
     __param(0, inject(TYPES.ILogger)),
     __param(1, inject(TYPES.IUserService)),
-    __param(2, inject(TYPES.IJWTSerive)),
-    __param(3, inject(TYPES.IConfigService)),
-    __metadata("design:paramtypes", [Object, Object, Object, Object])
+    __param(2, inject(TYPES.IAuthService)),
+    __metadata("design:paramtypes", [Object, Object, Object])
 ], UsersController);
 export { UsersController };
 //# sourceMappingURL=users.controller.js.map

@@ -11,4 +11,5 @@ export const TYPES = {
 	IMiddleware: Symbol.for('IMiddleware'),
 	IAuthService: Symbol.for('IAuthService'),
 	IRefreshSessionRepository: Symbol.for('IRefreshSessionRepository'),
+	CsrfMiddleware: Symbol.for('CsrfMiddleware'),
 };

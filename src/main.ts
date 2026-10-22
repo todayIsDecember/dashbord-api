@@ -22,6 +22,7 @@ import type { IAuthService } from './auth/auth.service.interface.js';
 import { AuthService } from './auth/auth.service.js';
 import type { IRefreshSessionRepository } from './auth/refreshSession/refreshSession.repository.interface.js';
 import { RefreshSessionRepository } from './auth/refreshSession/refreshSession.repository.js';
+import { CsrfMiddleware } from './common/csrf.middleware.js';
 
 export const appBindings = new ContainerModule(({ bind }) => {
 	bind<ILogger>(TYPES.ILogger).to(LoggerService).inSingletonScope();
@@ -36,6 +37,7 @@ export const appBindings = new ContainerModule(({ bind }) => {
 	bind<IMiddleware>(TYPES.IMiddleware).to(AuthMiddleWare);
 	bind<IAuthService>(TYPES.IAuthService).to(AuthService);
 	bind<IRefreshSessionRepository>(TYPES.IRefreshSessionRepository).to(RefreshSessionRepository);
+	bind<IMiddleware>(TYPES.CsrfMiddleware).to(CsrfMiddleware);
 });
 
 export interface IBootstrapReturn {

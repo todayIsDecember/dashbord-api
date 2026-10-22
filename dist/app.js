@@ -16,6 +16,7 @@ import { inject, injectable } from 'inversify';
 import 'reflect-metadata';
 import { TYPES } from './types.js';
 import { json } from 'body-parser';
+import cookieParser from 'cookie-parser';
 let App = class App {
     logger;
     usersController;
@@ -37,6 +38,7 @@ let App = class App {
     }
     useMiddleware() {
         this.app.use(json());
+        this.app.use(cookieParser());
         this.app.use(this.authMiddlewre.execute.bind(this.authMiddlewre));
     }
     useExeptions() {
