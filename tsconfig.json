@@ -10,7 +10,6 @@
 		"module": "preserve",
 		"moduleResolution": "bundler",
 		"target": "es2022",
-		// "types": [],
 		// For nodejs:
 		// "lib": [],
 		// "types": [],
@@ -46,7 +45,8 @@
 		"skipLibCheck": true,
 		"strictPropertyInitialization": false,
 		"resolveJsonModule": true,
-		"types": ["node"]
+		"esModuleInterop": true,
+		"types": ["node", "jest"]
 	},
 	"include": ["src/**/*.ts"],
 	"exclude": ["node_modules", "dist", "migrations", "prisma.config.ts"]

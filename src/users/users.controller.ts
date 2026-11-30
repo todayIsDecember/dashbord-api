@@ -11,7 +11,6 @@ import { UserRegisterDto } from './dto/user-register.dto.js';
 import type { IUserService } from './users.service.interface.js';
 import { ValidateMiddleware } from '../common/validate.middleware.js';
 import { AuthGuardMiddleware } from '../auth/authGuard.middleware.js';
-import type { IConfigService } from '../config/config.service.interface.js';
 import type { IAuthService } from '../auth/auth.service.interface.js';
 
 @injectable()

@@ -2,7 +2,7 @@ import { inject, injectable } from 'inversify';
 import type { USerLoginDto } from './dto/user-login.dto.js';
 import type { UserRegisterDto } from './dto/user-register.dto.js';
 import { User } from './user.entity.js';
-import type { User as UserType } from './users.types.js';
+import type { UserModel } from './users.types.js';
 import type { IUserService } from './users.service.interface.js';
 import { TYPES } from '../types.js';
 import type { IUsersRepository } from './users.repository.interface.js';
@@ -14,7 +14,7 @@ export class UsersService implements IUserService {
 		@inject(TYPES.IUserRepository) private userRepository: IUsersRepository,
 		@inject(TYPES.IConfigService) private configService: IConfigService,
 	) {}
-	async createUser(dto: UserRegisterDto): Promise<UserType | null> {
+	async createUser(dto: UserRegisterDto): Promise<UserModel | null> {
 		const newUser = new User(dto.email, dto.name);
 		const salt = this.configService.get('SALT');
 		await newUser.setPasswordHash(dto.password, Number(salt));
@@ -24,7 +24,7 @@ export class UsersService implements IUserService {
 		}
 		return this.userRepository.create(newUser);
 	}
-	async validateUser({ email, password }: USerLoginDto): Promise<UserType | null> {
+	async validateUser({ email, password }: USerLoginDto): Promise<UserModel | null> {
 		const existedUser = await this.userRepository.findByEmail(email);
 		if (!existedUser) {
 			return null;
@@ -37,7 +37,7 @@ export class UsersService implements IUserService {
 		return existedUser;
 	}
 
-	async getUser(id: string): Promise<UserType | null> {
+	async getUser(id: string): Promise<UserModel | null> {
 		const existedUser = await this.userRepository.findById(Number(id));
 		if (!existedUser) {
 			return null;
