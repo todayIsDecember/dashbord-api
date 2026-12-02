@@ -12,4 +12,8 @@ export const TYPES = {
 	IAuthService: Symbol.for('IAuthService'),
 	IRefreshSessionRepository: Symbol.for('IRefreshSessionRepository'),
 	CsrfMiddleware: Symbol.for('CsrfMiddleware'),
+	IWebSocketService: Symbol.for('IWebSocketService'),
+	IConnectionsService: Symbol.for('IConnectionsService'),
+	IHeartbeatService: Symbol.for('IHeartbeatService'),
+	IWsAuthService: Symbol.for('IWsAuthService'),
 };

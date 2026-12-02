@@ -17,6 +17,7 @@ export default tseslint.config(
 			'@typescript-eslint/no-explicit-any': 'off',
 			'@typescript-eslint/explicit-function-return-type': 'warn',
 			'@typescript-eslint/no-empty-object-type': 'off',
+			'@typescript-eslint/prefer-const': 'warn',
 
 			'prettier/prettier': [
 				'error',

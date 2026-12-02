@@ -14,6 +14,7 @@ import type { IRefreshSessionRepository } from './refreshSession/refreshSession.
 import { RefreshSessionEntity } from './refreshSession/refreshSession.entity';
 import type { RefreshSessionType } from './refreshSession/refreshSession.types';
 import { HTTPError } from '../errors/http-error.class';
+import type { JwtPayload } from 'jsonwebtoken';
 
 @injectable()
 export class AuthService implements IAuthService {
@@ -45,7 +46,11 @@ export class AuthService implements IAuthService {
 	}
 
 	async verifyAccessToken(token: string): Promise<AccessJWTPayload> {
-		return this.jwtService.verify(token, this.accessSecret);
+		const payload = await this.jwtService.verify<JwtPayload>(token, this.accessSecret);
+		if (!this.isAccessTokenPayload(payload)) {
+			throw new HTTPError(401, 'Недійсний access token', '[AuthService]');
+		}
+		return payload;
 	}
 	async verifyRefreshToken(token: string): Promise<RefreshJWTPayload> {
 		return this.jwtService.verify(token, this.refreshSecret);
@@ -81,5 +86,17 @@ export class AuthService implements IAuthService {
 	}
 	async logoutAll(userId: string): Promise<void> {
 		await this.refreshSessionRepository.deleteAllByUserId(Number(userId));
+	}
+	private isAccessTokenPayload(payload: JwtPayload): payload is AccessJWTPayload {
+		return (
+			payload.type === 'ACCESS' &&
+			typeof payload.sub === 'string' &&
+			/^[1-9]\d*$/.test(payload.sub) &&
+			Number.isSafeInteger(Number(payload.sub)) &&
+			(payload.role === 'USER' || payload.role === 'ADMIN') &&
+			typeof payload.exp === 'number' &&
+			Number.isFinite(payload.exp) &&
+			payload.exp > Date.now() / 1000
+		);
 	}
 }

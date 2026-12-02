@@ -11,6 +11,8 @@ import type { IMiddleware } from './common/middleware.interface.js';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import type { IConfigService } from './config/config.service.interface.js';
+import type { IWebSocketService } from './websocket/websocket.service.interface.js';
+import { db } from './prisma/db.js';
 
 @injectable()
 class App {
@@ -18,6 +20,7 @@ class App {
 	port: string;
 	server: Server;
 	allowedOrigins: string[];
+	private shutdownPromise: Promise<void> | null = null;
 
 	constructor(
 		@inject(TYPES.ILogger) private logger: ILogger,
@@ -26,6 +29,7 @@ class App {
 		@inject(TYPES.IMiddleware) private authMiddleware: IMiddleware,
 		@inject(TYPES.CsrfMiddleware) private csrfMiddleware: IMiddleware,
 		@inject(TYPES.IConfigService) private configService: IConfigService,
+		@inject(TYPES.IWebSocketService) private readonly websocketService: IWebSocketService,
 	) {
 		this.app = express();
 		this.port = process.env.PORT ?? '8000';
@@ -59,13 +63,66 @@ class App {
 	useExeptions(): void {
 		this.app.use(this.exeptionFilters.catch.bind(this.exeptionFilters));
 	}
+	public shutdown(): Promise<void> {
+		if (this.shutdownPromise === null) {
+			this.shutdownPromise = this.performShutdown();
+		}
+		return this.shutdownPromise;
+	}
 
 	public async initApp(): Promise<void> {
 		this.useMiddleware();
 		this.useRouter();
 		this.useExeptions();
 		this.server = this.app.listen(this.port);
+		this.websocketService.init(this.server);
 		this.logger.log(`Сервер запущений на сервері http://localhost:${this.port}`);
+		this.logger.log(`Веб-сокет запущений на сервері ws://localhost:${this.port}/ws`);
+	}
+
+	private async performShutdown(): Promise<void> {
+		this.logger.log('Application shutting down...');
+
+		// Ініціюємо закриття HTTP-сервера та WebSocket-сервера.
+		// Обидва процеси повинні виконуватися паралельно.
+		const results = await Promise.allSettled([
+			this.closeHttpServer(),
+			this.websocketService.close(),
+		]);
+
+		// Перевіряємо результати завершення роботи серверів.
+		for (const result of results) {
+			if (result.status === 'rejected') {
+				this.logger.log(`Server shutdown error: ${String(result.reason)}`);
+			}
+		}
+
+		// Не відключаємо БД, якщо завершення серверів
+		// не вдалося підтвердити.
+		if (results.some((result) => result.status === 'rejected')) {
+			throw new Error('Failed to shut down servers');
+		}
+
+		// Закриваємо підключення до бази даних
+		// після завершення роботи серверів.
+		await db.close();
+
+		this.logger.log('Database disconnected');
+		this.logger.log('Application shutdown completed');
+	}
+	private closeHttpServer(): Promise<void> {
+		return new Promise<void>((resolve, reject) => {
+			this.server.close((error) => {
+				if (error) {
+					reject(error);
+					return;
+				}
+
+				this.logger.log('HTTP server closed');
+
+				resolve();
+			});
+		});
 	}
 }
 

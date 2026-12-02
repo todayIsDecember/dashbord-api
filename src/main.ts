@@ -23,6 +23,14 @@ import { AuthService } from './auth/auth.service.js';
 import type { IRefreshSessionRepository } from './auth/refreshSession/refreshSession.repository.interface.js';
 import { RefreshSessionRepository } from './auth/refreshSession/refreshSession.repository.js';
 import { CsrfMiddleware } from './common/csrf.middleware.js';
+import type { IWebSocketService } from './websocket/websocket.service.interface.js';
+import { WebSocketService } from './websocket/websocket.service.js';
+import type { IConnectionService } from './websocket/connection/connection.service.interface.js';
+import { ConnectionService } from './websocket/connection/connection.service.js';
+import type { IHeartbeatService } from './websocket/heartbeat/heartbeat.service.interface.js';
+import { HeartbeatService } from './websocket/heartbeat/heartbeat.service.js';
+import type { IWsAuthService } from './websocket/auth/ws-auth.service.interface.js';
+import { WsAuthService } from './websocket/auth/ws-auth.service.js';
 
 export const appBindings = new ContainerModule(({ bind }) => {
 	bind<ILogger>(TYPES.ILogger).to(LoggerService).inSingletonScope();
@@ -38,17 +46,62 @@ export const appBindings = new ContainerModule(({ bind }) => {
 	bind<IAuthService>(TYPES.IAuthService).to(AuthService);
 	bind<IRefreshSessionRepository>(TYPES.IRefreshSessionRepository).to(RefreshSessionRepository);
 	bind<IMiddleware>(TYPES.CsrfMiddleware).to(CsrfMiddleware);
+	bind<IWebSocketService>(TYPES.IWebSocketService).to(WebSocketService).inSingletonScope();
+	bind<IConnectionService>(TYPES.IConnectionsService).to(ConnectionService).inSingletonScope();
+	bind<IHeartbeatService>(TYPES.IHeartbeatService).to(HeartbeatService).inSingletonScope();
+	bind<IWsAuthService>(TYPES.IWsAuthService).to(WsAuthService).inSingletonScope();
 });
 
 export interface IBootstrapReturn {
 	app: App;
 	appContainer: Container;
 }
+/**
+ * Реєструє обробники системних сигналів
+ * для контрольованого завершення застосунку.
+ */
+function registerShutdownHandlers(app: App): void {
+	let isShuttingdown = false;
+	/**
+	 * Обробляє отриманий системний сигнал.
+	 */
+	async function handleShutdown(signal: NodeJS.Signals): Promise<void> {
+		if (isShuttingdown) return;
+		isShuttingdown = true;
+		console.log(`Received ${signal}`);
+
+		// Максимальний час завершення роботи
+		// всього застосунку.
+		const shutdownTimeoutMs = 15_000;
+		const timeout = setTimeout(() => {
+			console.error('Application shutdown timeout');
+			process.exit(1);
+		}, shutdownTimeoutMs);
+
+		timeout.unref();
+		try {
+			await app.shutdown();
+			process.exitCode = 0;
+		} catch (error) {
+			console.error('Application shutdown failed:', error);
+			process.exitCode = 1;
+			return;
+		}
+		clearTimeout(timeout);
+	}
+	process.on('SIGINT', () => {
+		void handleShutdown('SIGINT');
+	});
+	process.on('SIGTERM', () => {
+		void handleShutdown('SIGTERM');
+	});
+}
 
 function bootstrap(): IBootstrapReturn {
 	const appContainer = new Container();
 	appContainer.load(appBindings);
 	const app = appContainer.get<App>(TYPES.Apllication);
+	registerShutdownHandlers(app);
 	app.initApp();
 	return { app, appContainer };
 }
