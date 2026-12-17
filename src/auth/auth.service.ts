@@ -9,12 +9,14 @@ import type {
 	AccessTokenInput,
 	RefreshJWTPayload,
 	RefreshTokenInput,
+	AccessTokenSigningPayload,
 } from './jwt.types';
 import type { IRefreshSessionRepository } from './refreshSession/refreshSession.repository.interface';
 import { RefreshSessionEntity } from './refreshSession/refreshSession.entity';
 import type { RefreshSessionType } from './refreshSession/refreshSession.types';
 import { HTTPError } from '../errors/http-error.class';
 import type { JwtPayload } from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 
 @injectable()
 export class AuthService implements IAuthService {
@@ -31,7 +33,7 @@ export class AuthService implements IAuthService {
 	}
 
 	async createAccessToken(payload: AccessTokenInput): Promise<string> {
-		const newPayload: AccessJWTPayload = { ...payload, type: 'ACCESS' };
+		const newPayload: AccessTokenSigningPayload = { ...payload, type: 'ACCESS' };
 		return this.jwtService.sign(newPayload, this.accessSecret, '15m');
 	}
 	async createRefreshToken(payload: RefreshTokenInput): Promise<string> {
@@ -45,12 +47,25 @@ export class AuthService implements IAuthService {
 		return refreshToken;
 	}
 
-	async verifyAccessToken(token: string): Promise<AccessJWTPayload> {
-		const payload = await this.jwtService.verify<JwtPayload>(token, this.accessSecret);
-		if (!this.isAccessTokenPayload(payload)) {
-			throw new HTTPError(401, 'Недійсний access token', '[AuthService]');
+	public async verifyAccessToken(token: string): Promise<AccessJWTPayload> {
+		try {
+			const payload = await this.jwtService.verify<JwtPayload>(token, this.accessSecret);
+
+			// Перевіряємо структуру та значення JWT payload.
+			if (!this.isAccessTokenPayload(payload)) {
+				throw new HTTPError(401, 'Недійсний access token', '[AuthService]');
+			}
+
+			return payload;
+		} catch (error: unknown) {
+			// Перетворюємо помилки JWT на помилки нашого застосунку.
+			if (error instanceof jwt.JsonWebTokenError) {
+				throw new HTTPError(401, 'Недійсний access token', '[AuthService]');
+			}
+
+			// Не приховуємо інші непередбачені помилки.
+			throw error;
 		}
-		return payload;
 	}
 	async verifyRefreshToken(token: string): Promise<RefreshJWTPayload> {
 		return this.jwtService.verify(token, this.refreshSecret);

@@ -3,7 +3,7 @@ import type { IHeartbeatService } from './heartbeat.service.interface';
 import { TYPES } from '../../types';
 import type { ILogger } from '../../logger/logger.interface';
 import type { IConnectionService } from '../connection/connection.service.interface';
-import type { UserWebSocker } from '../websocket.types';
+import type { UserWebSocket } from '../websocket.types';
 
 @injectable()
 export class HeartbeatService implements IHeartbeatService {
@@ -32,7 +32,7 @@ export class HeartbeatService implements IHeartbeatService {
 		this.logger.log('Heartbeat service stopped');
 	}
 
-	public handlePong(client: UserWebSocker): void {
+	public handlePong(client: UserWebSocket): void {
 		client.isAlive = true;
 	}
 

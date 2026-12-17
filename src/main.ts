@@ -31,6 +31,8 @@ import type { IHeartbeatService } from './websocket/heartbeat/heartbeat.service.
 import { HeartbeatService } from './websocket/heartbeat/heartbeat.service.js';
 import type { IWsAuthService } from './websocket/auth/ws-auth.service.interface.js';
 import { WsAuthService } from './websocket/auth/ws-auth.service.js';
+import type { IAuthExpirationService } from './websocket/auth/auth-expiration.service.interface.js';
+import { AuthExpirationService } from './websocket/auth/auth-expiration.service.js';
 
 export const appBindings = new ContainerModule(({ bind }) => {
 	bind<ILogger>(TYPES.ILogger).to(LoggerService).inSingletonScope();
@@ -50,6 +52,9 @@ export const appBindings = new ContainerModule(({ bind }) => {
 	bind<IConnectionService>(TYPES.IConnectionsService).to(ConnectionService).inSingletonScope();
 	bind<IHeartbeatService>(TYPES.IHeartbeatService).to(HeartbeatService).inSingletonScope();
 	bind<IWsAuthService>(TYPES.IWsAuthService).to(WsAuthService).inSingletonScope();
+	bind<IAuthExpirationService>(TYPES.IAuthExpirationService)
+		.to(AuthExpirationService)
+		.inSingletonScope();
 });
 
 export interface IBootstrapReturn {

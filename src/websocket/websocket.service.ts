@@ -6,17 +6,58 @@ import type { ILogger } from '../logger/logger.interface';
 import type { Server } from 'node:http';
 import type { IConnectionService } from './connection/connection.service.interface';
 import type { IncomingMessage } from 'node:http';
-import type WebSocket from 'ws';
+import WebSocket from 'ws';
 import type { IHeartbeatService } from './heartbeat/heartbeat.service.interface';
+import type { Duplex } from 'node:stream';
+import type { IWsAuthService, WsAuthenticatedUser } from './auth/ws-auth.service.interface';
+import { HTTPError } from '../errors/http-error.class';
+import { STATUS_CODES } from 'node:http';
+import type { IConfigService } from '../config/config.service.interface';
+import type { IAuthExpirationService } from './auth/auth-expiration.service.interface';
+import type { UserWebSocket } from './websocket.types';
+import { isIPv4 } from 'node:net';
 
 @injectable()
 export class WebSocketService implements IWebSocketService {
 	private wss: WebSocketServer | null = null;
+	private httpServer: Server | null = null;
+	/**
+	 * Сокети, які ще проходять автентифікацію
+	 * та не стали WebSocket-з'єднаннями.
+	 */
+	private pendingUpgrades = new Set<Duplex>();
+	/**
+	 * Асинхронні операції обробки HTTP Upgrade,
+	 * які ще не завершилися.
+	 */
+	private pendingUpgradeTasks = new Set<Promise<void>>();
+	private isShuttingdown: boolean = false;
+	private readonly authenticationTimeoutMs = 5_000;
+	private readonly allowedOrigin: ReadonlySet<string>;
+	private readonly maxPayloadSize = 2 * 1024 * 1024;
+	private readonly maxConcurencyAuthentications = 100;
+	private activeAuthentications = 0;
+
 	constructor(
 		@inject(TYPES.ILogger) private readonly logger: ILogger,
 		@inject(TYPES.IConnectionsService) private readonly connectionService: IConnectionService,
 		@inject(TYPES.IHeartbeatService) private readonly heartbeatService: IHeartbeatService,
-	) {}
+		@inject(TYPES.IWsAuthService) private readonly wsAuthService: IWsAuthService,
+		@inject(TYPES.IConfigService) private readonly configService: IConfigService,
+		@inject(TYPES.IAuthExpirationService)
+		private readonly authExpirationService: IAuthExpirationService,
+	) {
+		const isDeveloper = this.configService.get('NODE_ENV') === 'development';
+		this.allowedOrigin = new Set(
+			isDeveloper
+				? ['http://localhost:5500', 'http://127.0.0.1:5500']
+				: this.configService
+						.get('ORIGINS')
+						.split(',')
+						.map((origin) => origin.trim())
+						.filter(Boolean),
+		);
+	}
 
 	/**
 	 * Ініціалізує WebSocket-сервер на базі
@@ -27,13 +68,14 @@ export class WebSocketService implements IWebSocketService {
 		if (this.wss) {
 			return;
 		}
+
+		this.httpServer = server;
+		this.isShuttingdown = false;
 		// Використовуємо наявний HTTP-сервер,
 		// а не створюємо окремий сервер на іншому порту.
-		this.wss = new WebSocketServer({ server, path: '/ws' });
+		this.wss = new WebSocketServer({ noServer: true, maxPayload: this.maxPayloadSize });
 
-		this.wss.on('connection', (socket, request) => {
-			this.handleConnection(socket, request);
-		});
+		server.on('upgrade', this.upgradeListener);
 
 		this.wss.on('error', (error) => {
 			this.logger.error(`WebSocket server error: ${error.message}`);
@@ -55,7 +97,13 @@ export class WebSocketService implements IWebSocketService {
 			return;
 		}
 
+		this.isShuttingdown = true;
+
+		this.httpServer?.off('upgrade', this.upgradeListener);
+
 		this.heartbeatService.stop();
+
+		this.authExpirationService.clearAllTimers();
 
 		this.logger.log(`Active clients: ${wss.clients.size}`);
 
@@ -99,56 +147,220 @@ export class WebSocketService implements IWebSocketService {
 				});
 			});
 
+			await Promise.allSettled(this.pendingUpgradeTasks);
+			this.pendingUpgradeTasks.clear();
+			this.pendingUpgrades.clear();
+
 			this.wss = null;
+			this.httpServer = null;
 
 			this.logger.log('WebSocket server closed');
 		} finally {
 			clearTimeout(timeout);
-
 			this.logger.log('WebSocket shutdown timer cleared');
 		}
 	}
 	/**
-	 * Обробляє нове WebSocket-з'єднання.
+	 * Реєструє WebSocket-з'єднання користувача,
+	 * який уже успішно пройшов автентифікацію.
 	 *
-	 * Отримує дані користувача, реєструє з'єднання
-	 * та встановлює слухачів подій сокета.
+	 * @param socket - Встановлене WebSocket-з'єднання.
+	 * @param user - Перевірені дані користувача.
 	 */
-	private handleConnection(socket: WebSocket, request: IncomingMessage): void {
-		const url = new URL(request.url ?? '/', 'http://localhost');
-		const userId = Number(url.searchParams.get('userId'));
-		const userName = url.searchParams.get('userName')?.trim() || `Користувач ${userId}`;
+	private handleAuthenticatedConnection(socket: WebSocket, user: WsAuthenticatedUser): void {
+		socket.on('error', (err) => {
+			this.logger.error(`Socket error: ${err.message}`);
+		});
 
-		if (typeof userId !== 'number' || !Number.isSafeInteger(userId) || userId <= 0) {
-			socket.close(1008, 'Не коректний ідентифікатор користувача');
-			return;
-		}
-		const client = this.connectionService.registerConnection(socket, userId, userName);
-
+		const client = this.connectionService.registerConnection(socket, user);
+		client.on('close', () => {
+			this.connectionService.unregisterConnection(client);
+			this.authExpirationService.clearTimer(client);
+		});
 		client.on('pong', () => {
 			this.heartbeatService.handlePong(client);
 		});
-		// Обробляємо вхідні повідомлення.
 		client.on('message', (data) => {
-			this.logger.log(`Повідомлення від користувача ${client.userId}: ${data.toString()}`);
+			if (!this.canExchangeMessages(client)) return;
+			this.logger.log(`Message from client: ${client.userId}`);
 		});
 
-		// Видаляємо з'єднання після відключення клієнта.
-		client.on('close', () => {
-			this.connectionService.unregisterConnection(client);
-		});
-
-		// Обробляємо помилки конкретного сокета.
-		client.on('error', (error) => {
-			this.logger.log(`Помилка сокета: ${error.message}`);
-		});
-
-		// Повідомляємо клієнта про успішну реєстрацію.
+		this.authExpirationService.scheduleExpiration(client);
+		if (!this.canExchangeMessages(client)) return;
 		client.send(
 			JSON.stringify({
 				type: 'SUCCESS',
-				message: `Привіт, ${client.userName}!`,
+				message: `Welcome ${client.userName}`,
 			}),
 		);
+	}
+
+	/**
+	 * Відхиляє HTTP Upgrade Request та закриває
+	 * мережеве з'єднання.
+	 */
+	private rejectUpgrade(socket: Duplex, statusCode: number): void {
+		if (socket.destroyed || !socket.writable) return;
+		const statusMessage = STATUS_CODES[statusCode] ?? 'unknown';
+		const authHeader = statusCode === 401 ? 'WWW-Autenticate: Baerer\r\n' : '';
+
+		socket.end(
+			`HTTP/1.1 ${statusCode} ${statusMessage}\r\n` +
+				authHeader +
+				'Connection: close\r\n' +
+				'Content-Length: 0\r\n' +
+				'\r\n',
+		);
+	}
+	/**
+	 * Обробляє запит на перехід з HTTP
+	 * на протокол WebSocket.
+	 *
+	 * Автентифікація виконується до встановлення
+	 * WebSocket-з'єднання.
+	 */
+	private async handleUpgrade(
+		request: IncomingMessage,
+		socket: Duplex,
+		head: Buffer,
+	): Promise<void> {
+		const wss = this.wss;
+		if (!wss || this.isShuttingdown) {
+			this.rejectUpgrade(socket, 503);
+			return;
+		}
+		this.pendingUpgrades.add(socket);
+		const handleSocketError = (error: Error) => {
+			this.logger.error(`Upgrade socket error: ${error.message}`);
+			socket.destroy();
+		};
+		socket.on('error', handleSocketError);
+		try {
+			const url = new URL(request.url ?? '/', 'ws://localhost');
+			if (url.pathname !== '/ws') {
+				this.rejectUpgrade(socket, 404);
+				return;
+			}
+
+			this.validateOrigin(request);
+			const user = await this.authenticationWithTimeout(request);
+			// Поки ми очікували відповіді від БД,
+			// сервер міг почати завершення роботи.
+			if (this.wss !== wss || this.isShuttingdown) {
+				this.rejectUpgrade(socket, 503);
+				return;
+			}
+			// Клієнт міг від'єднатися під час автентифікації.
+			if (socket.destroyed || !socket.writable) return;
+			// Передаємо сокет бібліотеці ws для завершення Upgrade.
+			if (Date.now() >= user.authExpiresAt) {
+				this.rejectUpgrade(socket, 401);
+				return;
+			}
+			wss.handleUpgrade(request, socket, head, (client) => {
+				// Передаємо управління помилками WebSocket-сервісу.
+				socket.off('error', handleSocketError);
+				try {
+					this.handleAuthenticatedConnection(client, user);
+				} catch (error: unknown) {
+					this.logger.error(`Connection initialization failed: ${String(error)}`);
+					client.terminate();
+				}
+			});
+		} catch (error) {
+			this.handleUpgradeError(socket, error);
+		} finally {
+			this.pendingUpgrades.delete(socket);
+		}
+	}
+
+	/**
+	 * Обробник події HTTP Upgrade.
+	 *
+	 * Зберігаємо посилання на функцію, щоб мати
+	 * можливість видалити її під час Graceful Shutdown.
+	 */
+
+	private readonly upgradeListener = (
+		request: IncomingMessage,
+		socket: Duplex,
+		head: Buffer,
+	): void => {
+		const task = this.handleUpgrade(request, socket, head).catch((error: unknown) => {
+			this.logger.error(`Unhandled upgrade error: ${String(error)}`);
+			socket.destroy();
+		});
+		this.pendingUpgradeTasks.add(task);
+
+		void task.then(() => this.pendingUpgradeTasks.delete(task));
+	};
+
+	private handleUpgradeError(socket: Duplex, error: unknown) {
+		if (
+			error instanceof HTTPError &&
+			Number.isInteger(error.statusCode) &&
+			((error.statusCode >= 400 && error.statusCode <= 499) || error.statusCode === 503)
+		) {
+			this.logger.error(`Web Socket upgrade reject ${error.statusCode} ${error.message}`);
+			this.rejectUpgrade(socket, error.statusCode);
+		}
+		this.logger.error(`Web Socket upgrade failed ${String(error)}`);
+		this.rejectUpgrade(socket, 500);
+	}
+
+	private async authenticationWithTimeout(request: IncomingMessage): Promise<WsAuthenticatedUser> {
+		if (this.activeAuthentications >= this.maxConcurencyAuthentications) {
+			throw new HTTPError(503, 'Authentication capacity exceeded', '[WebSocket Service]');
+		}
+		this.activeAuthentications++;
+		let timeout: NodeJS.Timeout | undefined;
+		const authenticationTask = this.wsAuthService.authenticate(request);
+		const trackedTask = authenticationTask
+			.then(
+				() => undefined,
+				() => undefined,
+			)
+			.finally(() => this.activeAuthentications--);
+		this.pendingUpgradeTasks.add(trackedTask);
+		void trackedTask.then(() => this.pendingUpgradeTasks.delete(trackedTask));
+		const timeoutPromise = new Promise<never>((_, reject) => {
+			timeout = setTimeout(() => {
+				reject(new HTTPError(503, 'Authentication timeout', '[WebSocket Service]'));
+			}, this.authenticationTimeoutMs);
+		});
+		try {
+			return await Promise.race([authenticationTask, timeoutPromise]);
+		} finally {
+			clearTimeout(timeout);
+		}
+	}
+	private validateOrigin(request: IncomingMessage): void {
+		const origin = request.headers.origin;
+		if (origin === undefined) return;
+		if (!this.allowedOrigin.has(origin)) {
+			throw new HTTPError(403, 'Origin is not allowed', '[WebSocketService]');
+		}
+	}
+	private canExchangeMessages(client: UserWebSocket): boolean {
+		if (this.isShuttingdown || client.readyState !== WebSocket.OPEN) {
+			return false;
+		}
+
+		if (Date.now() >= client.authExpiresAt) {
+			this.authExpirationService.clearTimer(client);
+			client.close(401, 'Authentication expired');
+			return false;
+		}
+		return true;
+	}
+	private resolveClientIp(request: IncomingMessage): string {
+		const clientIp = request.socket.remoteAddress;
+		if (!clientIp) {
+			throw new HTTPError(400, "Ip doesn' exist", '[WebSocket Service]');
+		}
+		if (clientIp.startsWith('::ffff:') && isIPv4(clientIp.slice(7))) {
+			return clientIp.slice(7);
+		}
+		return clientIp;
 	}
 }

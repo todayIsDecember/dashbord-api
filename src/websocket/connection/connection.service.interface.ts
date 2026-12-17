@@ -1,5 +1,6 @@
 import type WebSocket from 'ws';
-import type { UserWebSocker } from '../websocket.types';
+import type { UserWebSocket } from '../websocket.types';
+import type { WsAuthenticatedUser } from '../auth/ws-auth.service.interface';
 /**
  * Контракт сервісу управління WebSocket-з'єднаннями.
  *
@@ -7,10 +8,10 @@ import type { UserWebSocker } from '../websocket.types';
  * активних з'єднань користувачів.
  */
 export interface IConnectionService {
-	registerConnection(socket: WebSocket, userId: number, userName: string): UserWebSocker;
-	unregisterConnection(client: UserWebSocker): void;
-	getUserConnection(userId: number): ReadonlySet<UserWebSocker>;
-	getAllConnections(): ReadonlySet<UserWebSocker>;
+	registerConnection(socket: WebSocket, user: WsAuthenticatedUser): UserWebSocket;
+	unregisterConnection(client: UserWebSocket): void;
+	getUserConnection(userId: number): ReadonlySet<UserWebSocket>;
+	getAllConnections(): ReadonlySet<UserWebSocket>;
 	isUserOnline(userId: number): boolean;
 	getOnlineUsersCount(): number;
 	getConnectionsCount(): number;
