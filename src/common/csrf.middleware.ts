@@ -23,6 +23,10 @@ export class CsrfMiddleware implements IMiddleware {
 
 	async execute(req: Request, res: Response, next: NextFunction): Promise<void> {
 		const origin = req.get('Origin');
+		console.log('Environment:', this.configService.get('ENVIRONMENT'));
+		console.log('Request Origin:', origin);
+		console.log('Allowed Origins:', this.allowedOrigins);
+		console.log('Is Allowed:', this.allowedOrigins.includes(origin ?? ''));
 		if (!origin || !this.allowedOrigins.some((or) => or === origin)) {
 			this.logger.error('[CSRF] validation failed');
 			res.status(403).json({

@@ -33,6 +33,10 @@ import type { IWsAuthService } from './websocket/auth/ws-auth.service.interface.
 import { WsAuthService } from './websocket/auth/ws-auth.service.js';
 import type { IAuthExpirationService } from './websocket/auth/auth-expiration.service.interface.js';
 import { AuthExpirationService } from './websocket/auth/auth-expiration.service.js';
+import type { IRateLimiterService } from './websocket/rate-limiter/rate-limiter.service.interface.js';
+import { RateLimiterService } from './websocket/rate-limiter/rate-limiter.service.js';
+import type { IConnectionLimiterService } from './websocket/connection/connection-limiter/connection-limiter.service.interface.js';
+import { ConnectionLimiterService } from './websocket/connection/connection-limiter/connection-limiter.service.js';
 
 export const appBindings = new ContainerModule(({ bind }) => {
 	bind<ILogger>(TYPES.ILogger).to(LoggerService).inSingletonScope();
@@ -54,6 +58,10 @@ export const appBindings = new ContainerModule(({ bind }) => {
 	bind<IWsAuthService>(TYPES.IWsAuthService).to(WsAuthService).inSingletonScope();
 	bind<IAuthExpirationService>(TYPES.IAuthExpirationService)
 		.to(AuthExpirationService)
+		.inSingletonScope();
+	bind<IRateLimiterService>(TYPES.IRateLimiterService).to(RateLimiterService).inSingletonScope();
+	bind<IConnectionLimiterService>(TYPES.IConnectionLimiterService)
+		.to(ConnectionLimiterService)
 		.inSingletonScope();
 });
 

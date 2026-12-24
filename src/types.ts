@@ -17,4 +17,6 @@ export const TYPES = {
 	IHeartbeatService: Symbol.for('IHeartbeatService'),
 	IWsAuthService: Symbol.for('IWsAuthService'),
 	IAuthExpirationService: Symbol.for('IAuthExpirationService'),
+	IRateLimiterService: Symbol.for('IRateLimiterService'),
+	IConnectionLimiterService: Symbol.for('IConnectionLimiterService'),
 };

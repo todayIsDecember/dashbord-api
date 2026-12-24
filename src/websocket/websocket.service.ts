@@ -16,6 +16,8 @@ import type { IConfigService } from '../config/config.service.interface';
 import type { IAuthExpirationService } from './auth/auth-expiration.service.interface';
 import type { UserWebSocket } from './websocket.types';
 import { isIPv4 } from 'node:net';
+import type { IRateLimiterService } from './rate-limiter/rate-limiter.service.interface';
+import type { IConnectionLimiterService } from './connection/connection-limiter/connection-limiter.service.interface';
 
 @injectable()
 export class WebSocketService implements IWebSocketService {
@@ -38,6 +40,8 @@ export class WebSocketService implements IWebSocketService {
 	private readonly maxConcurencyAuthentications = 100;
 	private activeAuthentications = 0;
 
+	private readonly rejectUpgradeTimeoutMs = 1_000;
+
 	constructor(
 		@inject(TYPES.ILogger) private readonly logger: ILogger,
 		@inject(TYPES.IConnectionsService) private readonly connectionService: IConnectionService,
@@ -46,6 +50,9 @@ export class WebSocketService implements IWebSocketService {
 		@inject(TYPES.IConfigService) private readonly configService: IConfigService,
 		@inject(TYPES.IAuthExpirationService)
 		private readonly authExpirationService: IAuthExpirationService,
+		@inject(TYPES.IRateLimiterService) private readonly rateLimiterService: IRateLimiterService,
+		@inject(TYPES.IConnectionLimiterService)
+		private readonly connectionLimiterService: IConnectionLimiterService,
 	) {
 		const isDeveloper = this.configService.get('NODE_ENV') === 'development';
 		this.allowedOrigin = new Set(
@@ -82,6 +89,7 @@ export class WebSocketService implements IWebSocketService {
 		});
 
 		this.heartbeatService.start();
+		this.rateLimiterService.start();
 		this.logger.log('WebSocket server initialized');
 	}
 	/**
@@ -103,9 +111,19 @@ export class WebSocketService implements IWebSocketService {
 
 		this.heartbeatService.stop();
 
+		this.rateLimiterService.stop();
+
 		this.authExpirationService.clearAllTimers();
 
 		this.logger.log(`Active clients: ${wss.clients.size}`);
+
+		this.logger.log(`Pending upgrades: ${this.pendingUpgrades.size}`);
+
+		// Примусово закриваємо транспортні сокети,
+		// які ще не завершили процедуру WebSocket Upgrade.
+		for (const socket of this.pendingUpgrades) {
+			socket.destroy();
+		}
 
 		const shutdownTimeoutMs = 5_000;
 
@@ -150,6 +168,7 @@ export class WebSocketService implements IWebSocketService {
 			await Promise.allSettled(this.pendingUpgradeTasks);
 			this.pendingUpgradeTasks.clear();
 			this.pendingUpgrades.clear();
+			this.connectionLimiterService.clear();
 
 			this.wss = null;
 			this.httpServer = null;
@@ -200,80 +219,30 @@ export class WebSocketService implements IWebSocketService {
 	 * мережеве з'єднання.
 	 */
 	private rejectUpgrade(socket: Duplex, statusCode: number): void {
-		if (socket.destroyed || !socket.writable) return;
+		if (socket.destroyed || !socket.writable) {
+			socket.destroy();
+			return;
+		}
 		const statusMessage = STATUS_CODES[statusCode] ?? 'unknown';
-		const authHeader = statusCode === 401 ? 'WWW-Autenticate: Baerer\r\n' : '';
+		const authHeader = statusCode === 401 ? 'WWW-Authenticate: Bearer\r\n' : '';
 
+		const fallbackTimer = setTimeout(() => {
+			socket.destroy();
+		}, this.rejectUpgradeTimeoutMs);
+		socket.once('close', () => {
+			clearTimeout(fallbackTimer);
+		});
 		socket.end(
 			`HTTP/1.1 ${statusCode} ${statusMessage}\r\n` +
 				authHeader +
 				'Connection: close\r\n' +
 				'Content-Length: 0\r\n' +
 				'\r\n',
+			() => {
+				socket.destroy();
+			},
 		);
 	}
-	/**
-	 * Обробляє запит на перехід з HTTP
-	 * на протокол WebSocket.
-	 *
-	 * Автентифікація виконується до встановлення
-	 * WebSocket-з'єднання.
-	 */
-	private async handleUpgrade(
-		request: IncomingMessage,
-		socket: Duplex,
-		head: Buffer,
-	): Promise<void> {
-		const wss = this.wss;
-		if (!wss || this.isShuttingdown) {
-			this.rejectUpgrade(socket, 503);
-			return;
-		}
-		this.pendingUpgrades.add(socket);
-		const handleSocketError = (error: Error) => {
-			this.logger.error(`Upgrade socket error: ${error.message}`);
-			socket.destroy();
-		};
-		socket.on('error', handleSocketError);
-		try {
-			const url = new URL(request.url ?? '/', 'ws://localhost');
-			if (url.pathname !== '/ws') {
-				this.rejectUpgrade(socket, 404);
-				return;
-			}
-
-			this.validateOrigin(request);
-			const user = await this.authenticationWithTimeout(request);
-			// Поки ми очікували відповіді від БД,
-			// сервер міг почати завершення роботи.
-			if (this.wss !== wss || this.isShuttingdown) {
-				this.rejectUpgrade(socket, 503);
-				return;
-			}
-			// Клієнт міг від'єднатися під час автентифікації.
-			if (socket.destroyed || !socket.writable) return;
-			// Передаємо сокет бібліотеці ws для завершення Upgrade.
-			if (Date.now() >= user.authExpiresAt) {
-				this.rejectUpgrade(socket, 401);
-				return;
-			}
-			wss.handleUpgrade(request, socket, head, (client) => {
-				// Передаємо управління помилками WebSocket-сервісу.
-				socket.off('error', handleSocketError);
-				try {
-					this.handleAuthenticatedConnection(client, user);
-				} catch (error: unknown) {
-					this.logger.error(`Connection initialization failed: ${String(error)}`);
-					client.terminate();
-				}
-			});
-		} catch (error) {
-			this.handleUpgradeError(socket, error);
-		} finally {
-			this.pendingUpgrades.delete(socket);
-		}
-	}
-
 	/**
 	 * Обробник події HTTP Upgrade.
 	 *
@@ -294,8 +263,96 @@ export class WebSocketService implements IWebSocketService {
 
 		void task.then(() => this.pendingUpgradeTasks.delete(task));
 	};
+	/**
+	 * Обробляє запит на перехід з HTTP
+	 * на протокол WebSocket.
+	 *
+	 * Автентифікація виконується до встановлення
+	 * WebSocket-з'єднання.
+	 */
+	private async handleUpgrade(
+		request: IncomingMessage,
+		socket: Duplex,
+		head: Buffer,
+	): Promise<void> {
+		const handleSocketError = (error: Error) => {
+			this.logger.error(`Upgrade socket error: ${error.message}`);
+			socket.destroy();
+		};
+		socket.on('error', handleSocketError);
+		const wss = this.wss;
+		if (!wss || this.isShuttingdown) {
+			this.rejectUpgrade(socket, 503);
+			return;
+		}
+		this.pendingUpgrades.add(socket);
+		try {
+			const url = new URL(request.url ?? '/', 'ws://localhost');
+			if (url.pathname !== '/ws') {
+				this.rejectUpgrade(socket, 404);
+				return;
+			}
 
-	private handleUpgradeError(socket: Duplex, error: unknown) {
+			this.validateOrigin(request);
+
+			const clientIp = this.resolveClientIp(request);
+
+			if (!this.rateLimiterService.consume(clientIp)) {
+				throw new HTTPError(429, 'Handshake rate limit exceeded', '[WebSocketService]');
+			}
+
+			if (socket.destroyed || !socket.writable) {
+				socket.destroy();
+				return;
+			}
+			const isIpReserved = this.connectionLimiterService.acquireByIp(clientIp, socket);
+			if (!isIpReserved) {
+				throw new HTTPError(429, 'IP connection limit exceeded', '[WebSocketService]');
+			}
+			socket.once('close', () => this.connectionLimiterService.releaseByIp(clientIp, socket));
+
+			const user = await this.authenticationWithTimeout(request);
+			// Поки ми очікували відповіді від БД,
+			// сервер міг почати завершення роботи.
+			if (this.wss !== wss || this.isShuttingdown) {
+				this.rejectUpgrade(socket, 503);
+				return;
+			}
+			// Клієнт міг від'єднатися під час автентифікації.
+			if (socket.destroyed || !socket.writable) {
+				socket.destroy();
+				return;
+			}
+			// Передаємо сокет бібліотеці ws для завершення Upgrade.
+			if (Date.now() >= user.authExpiresAt) {
+				this.rejectUpgrade(socket, 401);
+				return;
+			}
+
+			const isUserReserved = this.connectionLimiterService.acquireByUser(user.userId, socket);
+			if (!isUserReserved) {
+				throw new HTTPError(429, 'User connection limit exceeded', '[WebSocketService]');
+			}
+			socket.once('close', () => this.connectionLimiterService.releaseByUser(user.userId, socket));
+
+			wss.handleUpgrade(request, socket, head, (client) => {
+				// Передаємо управління помилками WebSocket-сервісу.
+				socket.off('error', handleSocketError);
+				try {
+					this.handleAuthenticatedConnection(client, user);
+				} catch (error: unknown) {
+					this.logger.error(`Connection initialization failed: ${String(error)}`);
+					client.terminate();
+				}
+			});
+		} catch (error) {
+			this.handleUpgradeError(socket, error);
+		} finally {
+			this.pendingUpgrades.delete(socket);
+		}
+	}
+
+	private handleUpgradeError(socket: Duplex, error: unknown): void {
 		if (
 			error instanceof HTTPError &&
 			Number.isInteger(error.statusCode) &&
@@ -303,6 +360,7 @@ export class WebSocketService implements IWebSocketService {
 		) {
 			this.logger.error(`Web Socket upgrade reject ${error.statusCode} ${error.message}`);
 			this.rejectUpgrade(socket, error.statusCode);
+			return;
 		}
 		this.logger.error(`Web Socket upgrade failed ${String(error)}`);
 		this.rejectUpgrade(socket, 500);
@@ -356,7 +414,7 @@ export class WebSocketService implements IWebSocketService {
 	private resolveClientIp(request: IncomingMessage): string {
 		const clientIp = request.socket.remoteAddress;
 		if (!clientIp) {
-			throw new HTTPError(400, "Ip doesn' exist", '[WebSocket Service]');
+			throw new HTTPError(400, "Ip doesn't exist", '[WebSocket Service]');
 		}
 		if (clientIp.startsWith('::ffff:') && isIPv4(clientIp.slice(7))) {
 			return clientIp.slice(7);
